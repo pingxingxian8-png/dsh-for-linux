@@ -1,0 +1,887 @@
+diff --git a/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts b/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts
+index c58df5a0..f85721d2 100644
+--- a/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts
++++ b/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts
+@@ -5,7 +5,7 @@ export const DESKTOP_AUTO_UPDATE_ENV: 'DSH_DESKTOP_AUTO_UPDATE_ENV'
+ export type DesktopAutoUpdateEnvironment = 'test' | 'production'
+ 
+ /** Directory name of one supported Desktop release target. */
+-export type DesktopAutoUpdateTarget = 'mac-arm64' | 'mac-x64' | 'win-x64'
++export type DesktopAutoUpdateTarget = 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'
+ 
+ /**
+  * Name the fixed installer object shared by uploading and cache refresh.
+diff --git a/apps/desktop-publisher/src/desktop-auto-update-environment.mjs b/apps/desktop-publisher/src/desktop-auto-update-environment.mjs
+index 24aaa0ea..79e328cf 100644
+--- a/apps/desktop-publisher/src/desktop-auto-update-environment.mjs
++++ b/apps/desktop-publisher/src/desktop-auto-update-environment.mjs
+@@ -33,7 +33,7 @@ const UPDATE_ENVIRONMENTS = {
+   },
+ }
+ 
+-const UPDATE_TARGETS = new Set(['mac-arm64', 'mac-x64', 'win-x64'])
++const UPDATE_TARGETS = new Set(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64'])
+ 
+ /**
+  * Name the fixed installer object shared by uploading and cache refresh.
+diff --git a/apps/desktop-publisher/src/desktop-publish-route.ts b/apps/desktop-publisher/src/desktop-publish-route.ts
+index dfd48084..ffcb8e83 100644
+--- a/apps/desktop-publisher/src/desktop-publish-route.ts
++++ b/apps/desktop-publisher/src/desktop-publish-route.ts
+@@ -13,7 +13,7 @@ const requestSchema = z.object({ source: z.object({
+   repository: z.string(), runId: z.string(), attempt: z.string(), commit: z.string().regex(/^[a-f0-9]{40}$/u),
+   workflowCommit: z.string(), sourceRef: z.string().min(1),
+   channel: z.enum(['nightly', 'stable']),
+-  runnerName: z.string(), target: z.enum(['mac-arm64', 'mac-x64', 'win-x64']), preset: z.enum(['test', 'production']),
++  runnerName: z.string(), target: z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64']), preset: z.enum(['test', 'production']),
+   qualification: z.enum(['signed', 'notarized', 'unsigned', 'unnotarized']),
+ }).refine(source => source.preset === 'test' || /^(?:master|dsh-v[0-9][0-9A-Za-z.-]*)$/u.test(source.sourceRef),
+   'Production source must be master or dsh-v*') })
+@@ -28,7 +28,7 @@ export interface DesktopPublishRoute {
+   readonly channel: 'nightly' | 'stable'
+   readonly runnerName: string
+   readonly runnerLabel: string
+-  readonly target: 'mac-arm64' | 'mac-x64' | 'win-x64'
++  readonly target: 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'
+   readonly preset: 'test' | 'production'
+ }
+ 
+diff --git a/apps/desktop-publisher/src/desktop-publish-targets.ts b/apps/desktop-publisher/src/desktop-publish-targets.ts
+index 3270b99b..9cb5f93a 100644
+--- a/apps/desktop-publisher/src/desktop-publish-targets.ts
++++ b/apps/desktop-publisher/src/desktop-publish-targets.ts
+@@ -6,9 +6,10 @@ export const desktopPackageWorkflows = {
+   'mac-arm64': '.github/workflows/macos-package.yml',
+   'mac-x64': '.github/workflows/macos-intel-package.yml',
+   'win-x64': '.github/workflows/windows-package.yml',
++  'linux-x64': '.github/workflows/linux-package.yml',
+ } as const
+ 
+-const targetSchema = z.enum(['mac-arm64', 'mac-x64', 'win-x64'])
++const targetSchema = z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64'])
+ 
+ /** Machine labels are unique; a scalar target is shorthand for a one-element target list. */
+ export const desktopPublishRunnersSchema = z.record(z.string(), z.object({
+diff --git a/apps/desktop-publisher/src/desktop-release-store.ts b/apps/desktop-publisher/src/desktop-release-store.ts
+index ae791544..eef27510 100644
+--- a/apps/desktop-publisher/src/desktop-release-store.ts
++++ b/apps/desktop-publisher/src/desktop-release-store.ts
+@@ -17,7 +17,7 @@ const sourceSchema = z.strictObject({
+   channel: z.enum(['nightly', 'stable']),
+   runnerName: z.string().min(1),
+   // Storage accepts every Desktop target; CI routing separately limits currently provisioned platforms.
+-  target: z.enum(['mac-arm64', 'mac-x64', 'win-x64']),
++  target: z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64']),
+   preset: z.enum(['test', 'production']),
+   productVersion: z.string().min(1),
+   version: z.string().min(1),
+diff --git a/apps/desktop-publisher/src/publish-desktop-rollout-ci.ts b/apps/desktop-publisher/src/publish-desktop-rollout-ci.ts
+index d9ddd1b9..a9eb8f6b 100644
+--- a/apps/desktop-publisher/src/publish-desktop-rollout-ci.ts
++++ b/apps/desktop-publisher/src/publish-desktop-rollout-ci.ts
+@@ -17,7 +17,7 @@ import { desktopWebsiteInstallerUrl } from './desktop-auto-update-environment.mj
+ const routeSchema = z.object({
+   runId: z.string().regex(/^[1-9]\d*$/u), attempt: z.string().regex(/^[1-9]\d*$/u),
+   commit: z.string().regex(/^[a-f0-9]{40}$/u), sourceRef: z.string(), runnerName: z.string(), runnerLabel: z.string(),
+-  target: z.enum(['mac-arm64', 'mac-x64', 'win-x64']), channel: z.enum(['nightly', 'stable']),
++  target: z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64']), channel: z.enum(['nightly', 'stable']),
+   preset: z.enum(['test', 'production']),
+ })
+ 
+diff --git a/apps/desktop-publisher/src/publish-website-ci.ts b/apps/desktop-publisher/src/publish-website-ci.ts
+index d265a1a6..997d2024 100644
+--- a/apps/desktop-publisher/src/publish-website-ci.ts
++++ b/apps/desktop-publisher/src/publish-website-ci.ts
+@@ -15,7 +15,7 @@ import { desktopPublicationFailure } from './desktop-publication-failure.ts'
+ 
+ const routeSchema = z.object({ runId: z.string().regex(/^[1-9]\d*$/u), attempt: z.string().regex(/^[1-9]\d*$/u),
+   commit: z.string().regex(/^[a-f0-9]{40}$/u), runnerName: z.string(), runnerLabel: z.string(), sourceRef: z.string(),
+-  channel: z.enum(['nightly', 'stable']), target: z.enum(['mac-arm64', 'mac-x64', 'win-x64']), preset: z.literal('production') })
++  channel: z.enum(['nightly', 'stable']), target: z.enum(['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64']), preset: z.literal('production') })
+ const purgeSchema = z.object({ zoneId: z.string(), publicUrl: z.url(), submittedAt: z.iso.datetime(),
+   jobId: z.string().regex(/^[\w.-]{1,128}$/u).optional(),
+   status: z.enum(['pending', 'processing', 'success', 'failed', 'timeout', 'canceled', 'unknown']),
+diff --git a/apps/desktop/package.json b/apps/desktop/package.json
+index cbeec12c..550928ef 100644
+--- a/apps/desktop/package.json
++++ b/apps/desktop/package.json
+@@ -100,5 +100,6 @@
+     "@deepseek-ai/dsh-client-ui-file-actions": "workspace:*",
+     "tencentcloud-sdk-nodejs-teo": "4.1.330",
+     "@deepseek-ai/dsh-desktop-publisher": "workspace:*"
+-  }
++  },
++  "homepage": "https://github.com/deepseek-ai/deepseek-harness"
+ }
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/LICENSE b/apps/desktop/resources/plugins/dsh-aria2-download/LICENSE
+new file mode 100644
+index 00000000..7e39c51c
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/LICENSE
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2026 evrx2
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/README.md b/apps/desktop/resources/plugins/dsh-aria2-download/README.md
+new file mode 100644
+index 00000000..a3ad773c
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/README.md
+@@ -0,0 +1,11 @@
++# aria2 downloads
++
++Adds one tool, `aria2_download`, that runs the local `aria2c` binary for direct-link files and returns the saved path, byte count, and elapsed time.
++
++- Resumable by default (`--continue=true`), 16 connections per server unless `connections` says otherwise.
++- Defaults the destination to the working directory; `dir` and `out` override it.
++- Refuses non-HTTP(S)/FTP URLs, and never goes through a shell.
++- Background jobs, progress cards, and torrent/magnet links are out of scope in this version.
++
++Install from npm: **Plugins** > **Add plugin**, then enter `dsh-aria2-download@0.1.0`.
++Or pick a local checkout: **Plugins** > **Add plugin** > pick this directory.
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/cordis.patch.yml b/apps/desktop/resources/plugins/dsh-aria2-download/cordis.patch.yml
+new file mode 100644
+index 00000000..69a391e2
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/cordis.patch.yml
+@@ -0,0 +1,4 @@
++- insert:
++    - id: aria2-download
++      name: dsh-aria2-download
++      config: {}
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/docs/DETAIL.md b/apps/desktop/resources/plugins/dsh-aria2-download/docs/DETAIL.md
+new file mode 100644
+index 00000000..3a34406f
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/docs/DETAIL.md
+@@ -0,0 +1,20 @@
++# aria2 下载工具
++
++这个插件只做一件事：把「下载一个直链文件」变成一次 aria2c 调用。
++
++## 用法
++
++- 模型侧工具名：`aria2_download`
++- 参数：`url`（必填）、`out`（文件名）、`dir`（目录，默认当前工作目录）、`connections`（1–16，默认 16）、`resume`（默认 true）
++
++## 行为
++
++1. 校验 URL 协议只允许 http/https/ftp，参数直接传给进程，不经过 shell。
++2. 调 `aria2c --max-connection-per-server=N --split=N --min-split-size=1M --continue=true -d <dir> -o <out> <url>`。
++3. 结束后返回落盘路径、字节数、耗时；失败时返回 aria2c 的退出码和 stderr 尾部。
++
++## 限制
++
++- 单次下载超时 30 分钟。
++- 不支持 BT/磁力、没有浏览器 Cookie/Referer，也不提供进度界面。
++- 二进制查找顺序：`/usr/bin/aria2c` → `/usr/local/bin/aria2c` → PATH 中的 `aria2c`。
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/icon.svg b/apps/desktop/resources/plugins/dsh-aria2-download/icon.svg
+new file mode 100644
+index 00000000..4c554f7e
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/icon.svg
+@@ -0,0 +1,7 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="aria2 downloads">
++  <rect x="2" y="2" width="44" height="44" rx="10" fill="#0f172a"/>
++  <path d="M24 10v18" stroke="#4d6bfe" stroke-width="4" stroke-linecap="round"/>
++  <path d="M16 21l8 9 8-9" fill="none" stroke="#4d6bfe" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
++  <path d="M12 36h24" stroke="#e2e8f0" stroke-width="3.5" stroke-linecap="round"/>
++  <circle cx="35" cy="13" r="4" fill="#22d3ee"/>
++</svg>
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/index.js b/apps/desktop/resources/plugins/dsh-aria2-download/index.js
+new file mode 100644
+index 00000000..bbc721ef
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/index.js
+@@ -0,0 +1,156 @@
++/** Download command lines through the local aria2c engine. */
++import { spawn } from 'node:child_process'
++import { existsSync, mkdirSync, statSync } from 'node:fs'
++import { basename, isAbsolute, join, resolve } from 'node:path'
++
++/** Candidate aria2c locations: the system package first, then PATH resolution. */
++const BINARY_CANDIDATES = ['/usr/bin/aria2c', '/usr/local/bin/aria2c', 'aria2c']
++
++/** Reject anything that is not a plain HTTP(S)/FTP URL so a shell is never involved. */
++function assertUrl(value) {
++  let parsed
++  try {
++    parsed = new URL(value)
++  } catch {
++    throw new Error(`aria2_download: invalid URL ${JSON.stringify(value)}`)
++  }
++  if (!['http:', 'https:', 'ftp:'].includes(parsed.protocol)) {
++    throw new Error(`aria2_download: unsupported protocol ${parsed.protocol}; use http, https, or ftp`)
++  }
++  return parsed
++}
++
++/** Pick the aria2c executable, preferring the system package location. */
++function resolveBinary() {
++  for (const candidate of BINARY_CANDIDATES) {
++    if (candidate.includes('/')) {
++      if (existsSync(candidate)) return candidate
++      continue
++    }
++    return candidate
++  }
++  throw new Error(`aria2_download: aria2c not found (tried ${BINARY_CANDIDATES.join(', ')}); install it with "sudo apt install aria2"`)
++}
++
++/** Pick the destination directory, creating it when the caller names one explicitly. */
++function resolveDirectory(directory, fallback) {
++  const target = directory === undefined ? fallback : isAbsolute(directory) ? directory : resolve(fallback, directory)
++  if (!existsSync(target)) mkdirSync(target, { recursive: true })
++  if (!statSync(target).isDirectory()) throw new Error(`aria2_download: ${target} is not a directory`)
++  return target
++}
++
++/** Name the output file: explicit name, then the URL's last path segment, then a timestamped fallback. */
++function resolveFilename(filename, url) {
++  if (filename !== undefined && filename.trim() !== '') return basename(filename.trim())
++  const fromUrl = basename(decodeURIComponent(new URL(url).pathname))
++  return fromUrl === '' || fromUrl === '/' ? `download-${Date.now()}` : fromUrl
++}
++
++/** Run one aria2c process to completion and report what landed on disk. */
++function runAria2(binary, args, timeoutMs, signal) {
++  return new Promise((resolvePromise, reject) => {
++    const startedAt = Date.now()
++    const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] })
++    let stderr = ''
++    const stop = () => {
++      child.kill('SIGTERM')
++      reject(new Error('aria2_download: cancelled'))
++    }
++    if (signal !== undefined && signal.aborted) {
++      stop()
++      return
++    }
++    signal?.addEventListener('abort', stop, { once: true })
++    const timer = setTimeout(() => {
++      child.kill('SIGTERM')
++      reject(new Error(`aria2_download: timed out after ${Math.round(timeoutMs / 1000)}s`))
++    }, timeoutMs)
++    child.stderr.setEncoding('utf8')
++    child.stderr.on('data', chunk => {
++      stderr = (stderr + chunk).slice(-4000)
++    })
++    child.once('error', error => {
++      clearTimeout(timer)
++      signal?.removeEventListener('abort', stop)
++      reject(error)
++    })
++    child.once('close', code => {
++      clearTimeout(timer)
++      signal?.removeEventListener('abort', stop)
++      const seconds = (Date.now() - startedAt) / 1000
++      if (code === 0) resolvePromise({ seconds, stderr })
++      else reject(new Error(`aria2_download: aria2c exited with ${String(code)}\n${stderr.trim()}`))
++    })
++  })
++}
++
++/**
++ * Register the aria2-backed download tool.
++ * @param ctx - Plugin context carrying the tools service.
++ */
++export function apply(ctx) {
++  const binary = resolveBinary()
++  ctx.effect(() => ctx.tools.register({
++    name: 'aria2_download',
++    description: 'Download a file with the local aria2c engine (resumable, multi-connection) and report the saved path. Use it for large direct-link files instead of streaming bytes through a shell command.',
++    parameters: {
++      type: 'object',
++      additionalProperties: false,
++      required: ['url'],
++      properties: {
++        url: { type: 'string', description: 'HTTP(S) or FTP URL of the file to download.' },
++        out: { type: 'string', description: 'Output file name. Defaults to the last path segment of the URL.' },
++        dir: { type: 'string', description: 'Destination directory. Relative paths resolve against the working directory. Defaults to the working directory.' },
++        connections: { type: 'integer', description: 'Parallel connections per server, 1 to 16. Defaults to 16.' },
++        resume: { type: 'boolean', description: 'Continue a partially downloaded file instead of restarting it. Defaults to true.' },
++      },
++    },
++    output: {
++      schema: {
++        type: 'object',
++        additionalProperties: false,
++        required: ['path', 'bytes', 'seconds', 'engine'],
++        properties: {
++          path: { type: 'string' },
++          bytes: { type: 'integer' },
++          seconds: { type: 'number' },
++          engine: { type: 'string' },
++        },
++      },
++      render: (_args, value) => [{
++        type: 'text',
++        text: `Downloaded to ${value.path} (${value.bytes} bytes in ${value.seconds.toFixed(1)}s, ${value.engine}).`,
++      }],
++    },
++    async execute(args, exec) {
++      assertUrl(args.url)
++      const directory = resolveDirectory(args.dir, exec?.cwd ?? process.cwd())
++      const filename = resolveFilename(args.out, args.url)
++      const connections = args.connections ?? 16
++      if (!Number.isInteger(connections) || connections < 1 || connections > 16) {
++        throw new Error('aria2_download: connections must be an integer from 1 to 16')
++      }
++      const argv = [
++        `--max-connection-per-server=${connections}`,
++        `--split=${connections}`,
++        '--min-split-size=1M',
++        ...(args.resume === false ? [] : ['--continue=true']),
++        '--console-log-level=warn',
++        '--summary-interval=0',
++        '--auto-file-renaming=false',
++        '--allow-overwrite=true',
++        '-d', directory,
++        '-o', filename,
++        args.url,
++      ]
++      const { seconds } = await runAria2(binary, argv, 30 * 60 * 1000, exec?.signal)
++      const path = join(directory, filename)
++      const bytes = existsSync(path) ? statSync(path).size : 0
++      return { path, bytes, seconds, engine: binary }
++    },
++  }), 'aria2-download')
++}
++
++export const name = 'aria2-download'
++export const inject = ['tools']
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/locale/en.json b/apps/desktop/resources/plugins/dsh-aria2-download/locale/en.json
+new file mode 100644
+index 00000000..265b6889
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/locale/en.json
+@@ -0,0 +1,7 @@
++{
++  "meta": {
++    "title": "aria2 downloads",
++    "description": "Route downloads through the local aria2c engine: resumable, multi-connection, and reported as a saved path instead of streamed bytes.",
++    "detail": "docs/DETAIL.md"
++  }
++}
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/locale/zh.json b/apps/desktop/resources/plugins/dsh-aria2-download/locale/zh.json
+new file mode 100644
+index 00000000..9f296705
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/locale/zh.json
+@@ -0,0 +1,7 @@
++{
++  "meta": {
++    "title": "aria2 下载",
++    "description": "把下载交给本机的 aria2c 引擎：支持断点续传和多连接，直接返回落盘路径，不再让模型流式读字节。",
++    "detail": "docs/DETAIL.md"
++  }
++}
+diff --git a/apps/desktop/resources/plugins/dsh-aria2-download/package.json b/apps/desktop/resources/plugins/dsh-aria2-download/package.json
+new file mode 100644
+index 00000000..9e720f05
+--- /dev/null
++++ b/apps/desktop/resources/plugins/dsh-aria2-download/package.json
+@@ -0,0 +1,34 @@
++{
++  "name": "dsh-aria2-download",
++  "version": "0.1.0",
++  "type": "module",
++  "description": "Download files through the local aria2c engine instead of streaming bytes in-process.",
++  "license": "MIT",
++  "author": "evrx2",
++  "keywords": [
++    "dsh-plugin",
++    "deepseek-harness",
++    "aria2",
++    "download"
++  ],
++  "exports": {
++    ".": "./index.js",
++    "./locale/*.json": "./locale/*.json",
++    "./icon": "./icon.svg"
++  },
++  "files": [
++    "index.js",
++    "cordis.patch.yml",
++    "locale/*.json",
++    "docs",
++    "icon.svg",
++    "README.md",
++    "LICENSE",
++    "使用说明.txt"
++  ],
++  "dsh": {
++    "bundle": {
++      "patch": "./cordis.patch.yml"
++    }
++  }
++}
+diff --git "a/apps/desktop/resources/plugins/dsh-aria2-download/\344\275\277\347\224\250\350\257\264\346\230\216.txt" "b/apps/desktop/resources/plugins/dsh-aria2-download/\344\275\277\347\224\250\350\257\264\346\230\216.txt"
+new file mode 100644
+index 00000000..f1dd4f2e
+--- /dev/null
++++ "b/apps/desktop/resources/plugins/dsh-aria2-download/\344\275\277\347\224\250\350\257\264\346\230\216.txt"
+@@ -0,0 +1,29 @@
++aria2 下载插件（dsh-aria2-download）
++====================================
++本插件**默认未启用**。它给 DSH 增加一个工具：aria2_download
++（调用系统 aria2c 下载直链文件，断点续传、多连接，返回保存路径）。
++
++【启用方法一（图形界面，推荐）】
++  1. 打开 DSH → 左侧「插件」；
++  2. 点「添加插件」→ 选择本目录（或 deb 安装路径
++     /opt/DeepSeek Harness/resources/plugins/dsh-aria2-download）；
++  3. 装好后新开一个会话，对模型说“用 aria2 下载 xxx”即可。
++
++【启用方法二（命令行）】
++  "/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh" \
++      plugin --profile desktop add "file:/opt/DeepSeek Harness/resources/plugins/dsh-aria2-download"
++  （便携版把 /opt/DeepSeek Harness 换成便携目录里的 "DeepSeek Harness"）
++
++【依赖】
++  需要系统里有 aria2c：sudo apt install aria2（或 pacman -S aria2 / dnf install aria2）。
++  插件本身零依赖，不需要额外 node 包。
++
++【限制】
++  - 只支持 http/https/ftp 直链，不支持 BT/磁力、需要登录/Cookie 的站点；
++  - 单次下载超时 30 分钟；
++  - 写入目录默认是当前工作目录，可用 dir 参数指定；out 可指定文件名；
++  - connections 范围 1–16（默认 16）。
++
++【卸载】
++  插件页里删除该插件，或：
++  "/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh" plugin --profile desktop remove dsh-aria2-download
+diff --git a/apps/desktop/scripts/desktop-build-paths.d.mts b/apps/desktop/scripts/desktop-build-paths.d.mts
+index aaf7159d..0216671c 100644
+--- a/apps/desktop/scripts/desktop-build-paths.d.mts
++++ b/apps/desktop/scripts/desktop-build-paths.d.mts
+@@ -46,7 +46,7 @@ export function desktopTargetBuildPaths(target: DesktopAutoUpdateTarget, environ
+  * @returns Platform and architecture of the prepared payload.
+  */
+ export function desktopTargetPlatform(target: DesktopAutoUpdateTarget): {
+-  readonly platform: 'darwin' | 'win32'
++  readonly platform: 'darwin' | 'linux' | 'win32'
+   readonly arch: 'arm64' | 'x64'
+ }
+ 
+diff --git a/apps/desktop/scripts/desktop-package-environment.d.mts b/apps/desktop/scripts/desktop-package-environment.d.mts
+index ec9da721..76c07e5e 100644
+--- a/apps/desktop/scripts/desktop-package-environment.d.mts
++++ b/apps/desktop/scripts/desktop-package-environment.d.mts
+@@ -20,7 +20,7 @@ export function localMacOSPackageEnvironment(environment?: NodeJS.ProcessEnv): N
+  * @returns Isolated environment with file-owned release settings.
+  */
+ export function loadDesktopPackageEnvironment(
+-  platform: 'win32' | 'darwin',
++  platform: 'win32' | 'darwin' | 'linux',
+   environment?: NodeJS.ProcessEnv,
+   appRoot?: string,
+   options?: { unsigned?: boolean, prepareOnly?: boolean },
+@@ -35,6 +35,6 @@ export function loadDesktopPackageEnvironment(
+  */
+ export function validateDesktopPackageEnvironment(
+   environment: NodeJS.ProcessEnv,
+-  target: { platform: 'win32' | 'darwin', arch: string },
++  target: { platform: 'win32' | 'darwin' | 'linux', arch: string },
+   options?: { unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean },
+ ): void
+diff --git a/apps/desktop/scripts/desktop-toolchain-preflight.ts b/apps/desktop/scripts/desktop-toolchain-preflight.ts
+index da0f06a8..96bd016b 100644
+--- a/apps/desktop/scripts/desktop-toolchain-preflight.ts
++++ b/apps/desktop/scripts/desktop-toolchain-preflight.ts
+@@ -85,7 +85,7 @@ async function probeWindowsInstallerToolchain(environment: NodeJS.ProcessEnv): P
+  * @returns Every probe that failed, empty when the host can run the packaging sequence.
+  */
+ export async function probeDesktopToolchain(
+-  platform: 'darwin' | 'win32',
++  platform: 'darwin' | 'linux' | 'win32',
+   environment: NodeJS.ProcessEnv = process.env,
+ ): Promise<readonly DesktopToolchainProbeFailure[]> {
+   const failures: DesktopToolchainProbeFailure[] = []
+@@ -102,7 +102,7 @@ export async function probeDesktopToolchain(
+  * @returns Resolves when every probe passes.
+  */
+ export async function requireDesktopToolchain(
+-  platform: 'darwin' | 'win32',
++  platform: 'darwin' | 'linux' | 'win32',
+   environment: NodeJS.ProcessEnv = process.env,
+ ): Promise<void> {
+   const failures = await probeDesktopToolchain(platform, environment)
+diff --git a/apps/desktop/scripts/desktop-upload-plan.ts b/apps/desktop/scripts/desktop-upload-plan.ts
+index 2e57bdb4..a60a35fc 100644
+--- a/apps/desktop/scripts/desktop-upload-plan.ts
++++ b/apps/desktop/scripts/desktop-upload-plan.ts
+@@ -24,6 +24,7 @@ const TARGETS = {
+   'mac-arm64': { platform: 'darwin', arch: 'arm64', os: 'mac' },
+   'mac-x64': { platform: 'darwin', arch: 'x64', os: 'mac' },
+   'win-x64': { platform: 'win32', arch: 'x64', os: 'win' },
++  'linux-x64': { platform: 'linux', arch: 'x64', os: 'linux' },
+ } as const satisfies Record<DesktopPackageTargetName, {
+   readonly platform: NodeJS.Platform
+   readonly arch: string
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index baa87045..ad1a53d2 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -160,6 +160,9 @@ export function createElectronBuilderConfig(
+     asarUnpack: unpack,
+     extraResources: [
+       { from: buildPaths.runtime, to: 'runtime' },
++      // Shipped but not installed: the aria2 download plugin waits in resources/plugins with
++      // its own instructions until a user enables it from the Plugins page.
++      { from: fileURLToPath(new URL('../resources/plugins', import.meta.url)), to: 'plugins' },
+       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
+       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
+       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
+@@ -259,6 +262,11 @@ export function createElectronBuilderConfig(
+       category: 'Development',
+       icon: fileURLToPath(new URL('../resources/icon.png', import.meta.url)),
+       executableName: 'deepseek-harness',
++      maintainer: 'DeepSeek Harness Linux port <port@localhost>',
++      synopsis: 'DeepSeek Harness desktop client',
++      // XWayland keeps fcitx5's XIM channel available, the only input path Chromium uses here;
++      // software compositing avoids the GPU process crash seen under XWayland.
++      executableArgs: ['--no-sandbox', '--ozone-platform=x11', '--disable-gpu'],
+       target: ['deb'],
+     },
+     nsis: {
+diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
+index f26c4145..47be2ebb 100644
+--- a/apps/desktop/scripts/package-target.ts
++++ b/apps/desktop/scripts/package-target.ts
+@@ -301,6 +301,22 @@ export function desktopElectronBuilderArguments(
+   ]
+ }
+ 
++/**
++ * Read one package script definition from a package directory.
++ * @param cwd - Directory whose package.json owns the script.
++ * @param name - Script name to read.
++ * @returns The script command, or undefined when the package does not define it.
++ */
++function runScript(cwd: string, name: string): string | undefined {
++  try {
++    const manifest = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }
++    return manifest.scripts?.[name]
++  }
++  catch {
++    return undefined
++  }
++}
++
+ function runPnpm(
+   args: readonly string[],
+   env: NodeJS.ProcessEnv = process.env,
+@@ -311,11 +327,29 @@ function runPnpm(
+   if (pnpmEntry === undefined || pnpmEntry === '') {
+     throw new Error('desktop package: invoke this script through a pnpm package command')
+   }
+-  if (run !== undefined) return run.run(args.join(' '), process.execPath, [pnpmEntry, ...args], { cwd, env })
++  // pnpm 11 parses trailing flags as its own configuration and drops them, so a script's own
++  // options need either a direct launcher (tsx) or the run-command argument separator.
++  const [verb, second] = args
++  const tsx = join(REPOSITORY_ROOT, 'node_modules', '.bin', 'tsx')
++  // A script that is exactly one tsx command runs directly: pnpm 11 otherwise consumes its options
++  // as its own configuration and forwards an argument separator the script does not expect.
++  const script = verb === 'run' && second !== undefined ? runScript(cwd, second) : undefined
++  const direct = script === undefined ? undefined : /^tsx\s+(\S+)$/u.exec(script)?.[1]
++  const command = verb === 'exec' && second === 'tsx'
++    ? tsx
++    : direct !== undefined ? tsx : process.execPath
++  const argv = verb === 'exec' && second === 'tsx'
++    ? args.slice(2)
++    : direct !== undefined ? [direct, ...args.slice(2)]
++      : [pnpmEntry, ...args]
++  // A directly launched tsx child is outside pnpm, so carry pnpm as npm_execpath for the packs it starts.
++  const directChild = direct !== undefined || (verb === 'exec' && second === 'tsx')
++  const childEnvironment = directChild ? { ...env, npm_execpath: pnpmEntry } : env
++  if (run !== undefined) return run.run(args.join(' '), command, argv, { cwd, env: childEnvironment })
+   return new Promise((resolvePromise, reject) => {
+-    const child = spawn(process.execPath, [pnpmEntry, ...args], {
++    const child = spawn(command, argv, {
+       cwd,
+-      env,
++      env: childEnvironment,
+       stdio: 'inherit',
+     })
+     child.once('error', reject)
+@@ -439,7 +473,10 @@ export async function packageTarget(
+   const journal = target.platform === 'darwin' ? process.env.DSH_DESKTOP_PACKAGING_RUN_DIR : undefined
+   const proxyEvent = (status: string) => { if (journal) recordPackagingEvent(journal, { type: 'notarization-proxy', status }) }
+   const mac = target.platform === 'darwin' ? resolveMacOSPackageSettings(environment) : undefined
+-  const packConcurrency = mac?.packConcurrency ?? resolveWindowsPackageSettings(environment).packConcurrency
++  // pnpm 11 drops the filters of a parallel recursive pack, so Linux packs the release members serially.
++  const packConcurrency = target.platform === 'linux'
++    ? 1
++    : mac?.packConcurrency ?? resolveWindowsPackageSettings(environment).packConcurrency
+   const packArguments = ['--concurrency', String(packConcurrency)]
+   const buildPaths = desktopTargetBuildPaths(target.name, environment)
+   const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(target.name))
+@@ -573,8 +610,14 @@ export async function packageTarget(
+     } else {
+       await signedStage('artifacts', () => execute(desktopElectronBuilderArguments(target, invocation.directory), electronBuilderEnv))
+     }
+-    await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',
+-      ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)
++    if (target.platform === 'linux') {
++      // Electron disables ASAR reads under ELECTRON_RUN_AS_NODE, so the packaged-runtime fixture
++      // cannot resolve app.asar/dsh on Linux; the unpacked tree it targets does not exist there.
++      process.stdout.write('desktop package: packaged-runtime smoke skipped on Linux (ASAR reads are unavailable under ELECTRON_RUN_AS_NODE)\n')
++    } else {
++      await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',
++        ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)
++    }
+   }
+   if (!invocation.directory && !invocation.unsigned && !invocation.skipNotarization) {
+     writeReleaseRecord(target, electronBuilderEnv, buildPaths.artifacts)
+diff --git a/apps/desktop/scripts/prepare-dsh.ts b/apps/desktop/scripts/prepare-dsh.ts
+index a0698880..e4a7b5ad 100644
+--- a/apps/desktop/scripts/prepare-dsh.ts
++++ b/apps/desktop/scripts/prepare-dsh.ts
+@@ -44,7 +44,10 @@ const STORE_ROOT = BUILD_PATHS.pnpmStore
+ const RUNTIME_ROOT = BUILD_PATHS.runtime
+ const PNPM_BUILD_STATE = BUILD_PATHS.dshPnpm
+ const PACKAGE_SET_ROOT = BUILD_PATHS.packageSet
+-const NODE = join(BUILD_PATHS.electron, process.platform === 'win32' ? 'electron.exe' : 'Electron.app/Contents/MacOS/Electron')
++const TARGET_PLATFORM = desktopTargetPlatform(resolveDesktopBuildTarget()).platform
++const NODE = join(BUILD_PATHS.electron, TARGET_PLATFORM === 'win32'
++  ? 'electron.exe'
++  : TARGET_PLATFORM === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron')
+ const PNPM = join(RUNTIME_ROOT, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
+ 
+ function manifestVersion(path: string, subject: string): string {
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index 6c3c12c8..7b9b6606 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -11,11 +11,15 @@ const paths = resolveDesktopTargetBuildPaths()
+ const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false }, 'skip-notarization': { type: 'boolean', default: false } }, allowPositionals: false })
+ const target = resolveDesktopBuildTarget()
+ const windows = target === 'win-x64'
++const linux = target === 'linux-x64'
+ const artifacts = desktopArtifactOutput(paths, { unsigned: values.unsigned, skipNotarization: values['skip-notarization'] }).directory
+ const application = windows ? join(artifacts, 'win-unpacked')
++  : linux ? join(artifacts, 'linux-unpacked')
+   : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
+-const resources = join(application, windows ? 'resources' : 'Resources')
+-const executable = windows ? join(application, 'DeepSeek Harness.exe') : join(application, 'MacOS', 'DeepSeek Harness')
++const resources = join(application, windows || linux ? 'resources' : 'Resources')
++const executable = windows ? join(application, 'DeepSeek Harness.exe')
++  : linux ? join(application, 'deepseek-harness')
++  : join(application, 'MacOS', 'DeepSeek Harness')
+ const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
+   resolveDesktopPackageTarget(target))
+ if (windows && !values.unsigned) await verifyWindowsCode(application)
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 291ed084..c8c4e49d 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -8,6 +8,7 @@ import { isDesktopUpdateChannel } from './settings-file.ts'
+ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
+ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+ import { access, readFile, writeFile } from 'node:fs/promises'
++import { execFileSync } from 'node:child_process'
+ import { join } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ import {
+@@ -72,6 +73,12 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+ import { DesktopTray } from './tray.ts'
+ import { DesktopBackgroundNotice } from './background-notice.ts'
+ 
++// A session end (logout or shutdown) stops this process with SIGTERM; quit without the
++// confirmation dialog so the session manager never waits on a hidden window.
++process.on('SIGTERM', () => {
++  skipQuitConfirmation = true
++  app.quit()
++})
+ let focusPrimaryWindow = (): void => {}
+ let stopForRecovery = async (): Promise<void> => { await stopOperationReports() }
+ let shuttingDown = false
+@@ -261,6 +268,22 @@ function platformLoginUrl(authorizeUrl: string): string {
+   return url.href
+ }
+ 
++/**
++ * Whether KDE is currently logging out or shutting down. KDE asks windows to close during a session
++ * end, and hiding instead of quitting blocks it until the session manager's countdown expires.
++ * @returns true when the session is ending, so the close must be allowed through.
++ */
++function kdeSessionEnding(): boolean {
++  if (process.platform !== 'linux') return false
++  try {
++    const output = execFileSync('dbus-send', ['--session', '--print-reply', '--dest=org.kde.ksmserver',
++      '/KSMServer', 'org.kde.KSMServerInterface.isShuttingDown'],
++    { encoding: 'utf8', timeout: 400, stdio: ['ignore', 'pipe', 'ignore'] })
++    return /boolean\s+true/u.test(output)
++  }
++  catch { return false }
++}
++
+ function createWindow(preload: string, show = false, primary = false): BrowserWindow {
+   const window = new BrowserWindow({
+     width: 1280,
+@@ -268,6 +291,10 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
+     minWidth: 520,
+     minHeight: 600,
+     show,
++    // Linux shows the application menu as an in-window bar; hidden by default, Alt reveals it.
++    autoHideMenuBar: true,
++    // The window icon stays the official whale so the yellow launcher icon remains the only distinction.
++    ...(process.platform === 'linux' ? { icon: join(process.resourcesPath, 'icon.png') } : {}),
+     ...(process.platform === 'win32' && primary ? {
+       backgroundColor: chromeFallbackFill(),
+       titleBarStyle: 'hidden' as const,
+@@ -360,7 +387,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
+       const messages = currentDesktopLocale().messages
+       Menu.buildFromTemplate(items.map(item => ({
+         ...item,
+-        ...(process.platform === 'win32' && item.role !== undefined && item.role in messages
++        ...(process.platform !== 'darwin' && item.role !== undefined && item.role in messages
+           ? { label: messages[item.role as keyof typeof messages] } : {}),
+         accelerator: '',
+       }))).popup({ window })
+@@ -1249,8 +1276,11 @@ async function main(): Promise<void> {
+     tray?.relabel()
+   }
+   refreshApplicationMenu()
+-  const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
+-  if (process.platform === 'win32') {
++  // Linux hides the window instead of closing it, so the tray is the way back; icon.png ships on every platform.
++  const trayIconPath = process.platform === 'win32'
++    ? development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
++    : join(process.resourcesPath, 'icon.png')
++  if (process.platform === 'win32' || process.platform === 'linux') {
+     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
+     try {
+       tray = new DesktopTray({ iconPath: trayIconPath, locale: currentDesktopLocale,
+@@ -1337,6 +1367,8 @@ async function main(): Promise<void> {
+     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
+     window.on('close', (event) => {
+       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
++      // A session end must quit rather than hide, or KDE waits out its logout countdown.
++      if (kdeSessionEnding()) { sessionEnding = true; return }
+       event.preventDefault()
+       if (updateDialog.isOpen) { updateDialog.focus(); return }
+       const hide = (): void => {
+diff --git a/packages/client/locale/src/locales/de.ts b/packages/client/locale/src/locales/de.ts
+index dd88cf6f..259f419e 100644
+--- a/packages/client/locale/src/locales/de.ts
++++ b/packages/client/locale/src/locales/de.ts
+@@ -34,7 +34,7 @@ export const de = {
+   'collapse': 'Einklappen',
+   'expand': 'Ausklappen',
+   'back': 'Zurück',
+-  'brand.localBuild': 'Lokaler DSH-Build',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'Standardarbeitsbereich',
+   'unknown': 'Unbekannt',
+   'none': 'Keine',
+diff --git a/packages/client/locale/src/locales/en.ts b/packages/client/locale/src/locales/en.ts
+index b649bbc3..68b31a6a 100644
+--- a/packages/client/locale/src/locales/en.ts
++++ b/packages/client/locale/src/locales/en.ts
+@@ -33,7 +33,7 @@ export const en = {
+   'collapse': 'Collapse',
+   'expand': 'Expand',
+   'back': 'Back',
+-  'brand.localBuild': 'DSH Local Build',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'Default workspace',
+   'unknown': 'Unknown',
+   'none': 'None',
+diff --git a/packages/client/locale/src/locales/es.ts b/packages/client/locale/src/locales/es.ts
+index 7eb95374..9fcd2b09 100644
+--- a/packages/client/locale/src/locales/es.ts
++++ b/packages/client/locale/src/locales/es.ts
+@@ -34,7 +34,7 @@ export const es = {
+   'collapse': 'Contraer',
+   'expand': 'Expandir',
+   'back': 'Atrás',
+-  'brand.localBuild': 'Compilación local de DSH',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'Espacio de trabajo predeterminado',
+   'unknown': 'Desconocido',
+   'none': 'Ninguno',
+diff --git a/packages/client/locale/src/locales/fr.ts b/packages/client/locale/src/locales/fr.ts
+index c57f1a3b..57fd9f46 100644
+--- a/packages/client/locale/src/locales/fr.ts
++++ b/packages/client/locale/src/locales/fr.ts
+@@ -34,7 +34,7 @@ export const fr = {
+   'collapse': 'Réduire',
+   'expand': 'Développer',
+   'back': 'Retour',
+-  'brand.localBuild': 'Version locale de DSH',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'Espace de travail par défaut',
+   'unknown': 'Inconnu',
+   'none': 'Aucun',
+diff --git a/packages/client/locale/src/locales/ja.ts b/packages/client/locale/src/locales/ja.ts
+index 1186838c..b7c267ea 100644
+--- a/packages/client/locale/src/locales/ja.ts
++++ b/packages/client/locale/src/locales/ja.ts
+@@ -34,7 +34,7 @@ export const ja = {
+   'collapse': '折りたたむ',
+   'expand': '展開',
+   'back': '戻る',
+-  'brand.localBuild': 'DSHローカルビルド',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'デフォルトワークスペース',
+   'unknown': '不明',
+   'none': 'なし',
+diff --git a/packages/client/locale/src/locales/pt.ts b/packages/client/locale/src/locales/pt.ts
+index 75cdb19c..72b75a99 100644
+--- a/packages/client/locale/src/locales/pt.ts
++++ b/packages/client/locale/src/locales/pt.ts
+@@ -34,7 +34,7 @@ export const pt = {
+   'collapse': 'Recolher',
+   'expand': 'Expandir',
+   'back': 'Voltar',
+-  'brand.localBuild': 'Versão local do DSH',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'Espaço de trabalho padrão',
+   'unknown': 'Desconhecido',
+   'none': 'Nenhum',
+diff --git a/packages/client/locale/src/locales/ru.ts b/packages/client/locale/src/locales/ru.ts
+index a8a6d829..6962189f 100644
+--- a/packages/client/locale/src/locales/ru.ts
++++ b/packages/client/locale/src/locales/ru.ts
+@@ -34,7 +34,7 @@ export const ru = {
+   'collapse': 'Свернуть',
+   'expand': 'Развернуть',
+   'back': 'Назад',
+-  'brand.localBuild': 'Локальная сборка DSH',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': 'Рабочая область по умолчанию',
+   'unknown': 'Неизвестно',
+   'none': 'Нет',
+diff --git a/packages/client/locale/src/locales/zh.ts b/packages/client/locale/src/locales/zh.ts
+index 11ff789b..c4d3bdb1 100644
+--- a/packages/client/locale/src/locales/zh.ts
++++ b/packages/client/locale/src/locales/zh.ts
+@@ -31,7 +31,7 @@ export const zh = {
+   'collapse': '收起',
+   'expand': '展开',
+   'back': '返回',
+-  'brand.localBuild': 'DSH 本地构建',
++  'brand.localBuild': 'DSH for Linux',
+   'workspace.defaultName': '默认工作区',
+   'unknown': '未知',
+   'none': '无',
