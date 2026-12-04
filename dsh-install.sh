@@ -68,7 +68,7 @@ fi
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Name=DSH for Linux
-Exec="$BIN_DIR/deepseek-harness" --no-sandbox --ozone-platform=x11 --disable-gpu %U
+Exec="$BIN_DIR/deepseek-harness" --no-sandbox --ozone-platform=x11 --disable-gpu --in-process-gpu %U
 Terminal=false
 Type=Application
 Icon=$ICON_NAME
@@ -87,5 +87,5 @@ command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1
 
 echo "Installed:"
 echo "  menu entry / desktop shortcut: DSH for Linux"
-echo "  launch: double-click the desktop icon, or $BIN_DIR/deepseek-harness --no-sandbox --ozone-platform=x11 --disable-gpu"
+echo "  launch: double-click the desktop icon, or $BIN_DIR/deepseek-harness --no-sandbox --ozone-platform=x11 --disable-gpu --in-process-gpu"
 echo "  uninstall: bash $SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}") --uninstall"

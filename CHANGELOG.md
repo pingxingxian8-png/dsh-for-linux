@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.3-alpha.3-linux.1 — 2026-12-03
+
+Linux port rebased on upstream `0.2.3-alpha.3` (previously `0.2.3-alpha.1`).
+
+### Upstream features now included
+- Voice input via DeepSeek cloud speech recognition
+- Experimental voice reading plugin (TTS) for assistant replies
+- Vendor upgrades (cordis 4.2.0-alpha.2 and related packages)
+- Node.js runtime requirement raised to 24.22.3
+
+### Packaging fixes
+- Add AppStream metainfo (`/usr/share/metainfo/…metainfo.xml`), standard hicolor icon
+  sizes (16–512) and `<pkgname>`, so the app shows up in Plasma Discover / GNOME Software
+- Launch flag `--in-process-gpu` added next to `--disable-gpu`: the separate GPU process
+  could fail to start and take the whole app down with a fatal error
+
+### Port changes
+- Patch rebased onto the current master (40 files, +479/−54); only one trivial conflict
+  (`apps/desktop/package.json` homepage field) had to be re-applied by hand
+- Bundled `dsh-aria2-download` plugin now ships an English `USAGE.md` and neutral author metadata
+- Portable helper scripts keep English filenames
+- Runtime downloads during the build tolerate broken certificate chains (checksums still verified)
+
 ## 0.2.3-alpha.1-linux.1 — 2026-11-23
 
 Linux port of the DSH desktop shell, based on upstream `0.2.3-alpha.1`.
